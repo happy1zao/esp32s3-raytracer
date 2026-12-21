@@ -10,7 +10,7 @@
 # 用法：
 #   .\build.ps1                # 仅编译
 #   .\build.ps1 -Upload        # 编译并烧录
-#   .\build.ps1 -Port <PORT>   # 指定串口
+#   .\build.ps1 -Port <PORT>  # 指定串口
 param(
     [string]$Sketch = "",
     [string]$Fqbn   = "esp32:esp32:esp32s3",
@@ -22,9 +22,8 @@ param(
 # 默认草图目录：本脚本所在目录下的 esp32s3_raytracer 子目录（可移植，不含本机绝对路径）
 if (-not $Sketch) { $Sketch = Join-Path $PSScriptRoot "esp32s3_raytracer" }
 
-# arduino-cli 路径：按本机安装位置调整（或将其加入 PATH）
-$cli = "C:\ESP32\tools\arduino-cli\arduino-cli.exe"
-if (-not (Test-Path $cli)) { $cli = "arduino-cli" }
+# arduino-cli：需在 PATH 中可用；若装在自定义目录，把 $cli 改成完整路径
+$cli = "arduino-cli"
 
 $name  = Split-Path $Sketch -Leaf
 $build = Join-Path $PSScriptRoot "build\$name"
