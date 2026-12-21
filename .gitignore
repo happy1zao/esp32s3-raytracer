@@ -1,0 +1,23 @@
+# Python virtualenv
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Captured test frames (binary artifacts)
+*.ppm
+
+# Build cache
+build/
+*.bin
+*.elf
+*.map
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Private detailed dev log (local only)
+docs/workdoc.md
