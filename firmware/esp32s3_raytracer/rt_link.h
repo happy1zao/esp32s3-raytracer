@@ -2,7 +2,7 @@
  * rt_link.h - 板端串口链路层：帧解析 / CRC 校验 / 组帧发送
  *
  * 说明：
- *  - 运行在原生 USB CDC（ESP32-S3 内置 USB JTAG/serial，COM6）；
+ *  - 运行在板载 UART0（ESP32-S3 内置 USB JTAG/serial 亦可）；
  *  - 解析采用状态机，逐字节喂入，避免阻塞式 readBytes；
  *  - 发送使用小缓冲 + 分块 flush，避免一帧大数据一次性堆占用 RAM。
  */
