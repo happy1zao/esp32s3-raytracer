@@ -24,6 +24,7 @@ set(PICO_HARD_FLOAT_ABI 1 CACHE BOOL "hard-float ABI on M33")
 
 # 主机侧暂未安装 C 编译器（gcc/cl），picotool / UF2 打包需主机编译器构建，
 # 故本阶段先跳过 picotool 反汇编/签名与 UF2 输出，仅产出 .elf/.bin/.hex。
+# 待补 MinGW-w64 或预编译 picotool 后，把下面两项置 0 即可恢复 UF2 拖盘烧录。
 set(PICO_NO_PICOTOOL 1 CACHE BOOL "skip picotool (no host compiler yet)")
 set(PICO_NO_UF2      1 CACHE BOOL "skip UF2 output (no host compiler yet)")
 
