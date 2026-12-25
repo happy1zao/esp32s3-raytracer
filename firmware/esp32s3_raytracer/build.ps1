@@ -19,14 +19,20 @@ param(
     [int]   $Jobs   = 0
 )
 
-# 默认草图目录：本脚本所在目录下的 esp32s3_raytracer 子目录（可移植，不含本机绝对路径）
-if (-not $Sketch) { $Sketch = Join-Path $PSScriptRoot "esp32s3_raytracer" }
+# 默认草图目录：本脚本所在目录（.ino 与脚本同目录，可移植，不含本机绝对路径）
+if (-not $Sketch) { $Sketch = $PSScriptRoot }
 
-# arduino-cli：需在 PATH 中可用；若装在自定义目录，把 $cli 改成完整路径
-$cli = "arduino-cli"
+# arduino-cli：本机部署在 C:\ESP32\tools（ASCII 路径）。中文用户名路径下 Xtensa
+# 链接器读不到中文目录里的预编译库，故数据目录(Arduino15)与构建目录都必须在纯 ASCII。
+$cli = "C:\ESP32\tools\arduino-cli.exe"
+if (-not (Test-Path $cli)) { $cli = "arduino-cli" }
+
+# Arduino15 数据目录（packages/index）已迁到 ASCII；--config-dir 同时作为数据目录。
+$cliDataDir = "C:\ESP32\Arduino15"
 
 $name  = Split-Path $Sketch -Leaf
-$build = Join-Path $PSScriptRoot "build\$name"
+# 构建目录固定 ASCII（旧机在 sketch 目录下，中文用户名路径会导致 .o/.a 读写失败）
+$build = "C:\ESP32\build\$name"
 
 # 板卡选项：240MHz、No OTA、4MB Flash、QSPI PSRAM；Serial=UART0（GPIO43/44，对应板载 COM 口，烧录+通信同路）
 # 原生 USB 口（GPIO19/20）留作后续 TinyUSB CDC 扩展。
@@ -46,7 +52,7 @@ Write-Host "[build] sketch=$Sketch"
 Write-Host "[build] fqbn=$Fqbn opts=$boardOpts"
 Write-Host "[build] cache=$build"
 
-& $cli compile `
+& $cli --config-dir $cliDataDir compile `
     --fqbn $Fqbn `
     --board-options $boardOpts `
     --build-path $build `
@@ -71,7 +77,7 @@ if ($Upload) {
         $Port = $m.Groups[1].Value
     }
     Write-Host "[upload] port=$Port"
-    & $cli upload -p $Port --fqbn $Fqbn --input-dir $build $Sketch
+    & $cli --config-dir $cliDataDir upload -p $Port --fqbn $Fqbn --input-dir $build $Sketch
     if ($LASTEXITCODE -ne 0) { throw "upload failed (exit $LASTEXITCODE)" }
     Write-Host "[upload] done"
 }
