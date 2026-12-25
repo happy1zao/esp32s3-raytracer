@@ -12,6 +12,10 @@ build/
 *.bin
 *.elf
 *.map
+*.uf2
+*.hex
+*.pico
+*.log
 
 # OS / editor
 .DS_Store
