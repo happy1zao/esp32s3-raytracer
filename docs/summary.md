@@ -21,15 +21,21 @@
 ```
 firmware/esp32s3_raytracer/
   esp32s3_raytracer.ino   setup/loop, command dispatch, render schedule, frame send
-  rt_protocol.h           protocol frames / structs / CRC16 (device side)
-  rt_link.h               UART link: state-machine parse + framed send
-  rt_scene.h              ray tracing core: Vec3, table-driven Geom/Material/Light, hit tests, reflection, shading, presets
-  rt_renderer.h           camera projection, scanline loop, row-base vector hoist, animation
+  rt_protocol.h            protocol frames / structs / CRC16 (device side)
+  rt_link.h                UART link: state-machine parse + framed send
+  rt_scene.h               ray tracing core: Vec3, table-driven Geom/Material/Light, hit tests, reflection, shading, presets
+  rt_renderer.h            camera projection, scanline loop, row-base vector hoist, animation
   rt_display.h            hand-written ST7789 240x240 SPI driver (init/window/fill/blit with integer upscale)
+  rt_cluster_master.h     cluster master: multi-UART link mgmt, strip assign, block reassembly, timeout fallback
   build.ps1               parallel build + -O2 overrides + optional upload
+firmware/common/
+  rt_kernel.h             shared platform-independent trace kernel (same source on S3 + RP2350)
+  rt_cluster_protocol.h   cluster message ids / wire layouts / size macros
+firmware/pico2_worker_c/   RP2350 worker (Pico SDK C, Cortex-M33 hard-float), CMake/main.c/build.ps1/flash.ps1
 host/
   rt_protocol.py          host protocol: pack/parse/CRC/auto port
   raytracer_client.py     tkinter live client (rx thread + assembler + display)
+  cluster_selftest.py     offline cluster frame pack/parse/CRC16 check
   smoke_test.py           headless one-shot capture -> PPM
   selftest.py             offline CRC / struct-size / PPM checks
   watch_loop.py           listen to autonomous loop: frame gap / fps / pixel msgs
@@ -49,6 +55,19 @@ Frame (LE): `A5 5A TYPE LEN(LE16) PAYLOAD CRC16(LE16)`, CRC16 MODBUS poly 0xA001
 - Structs: `RenderCmd` 20B `<HHBB2shhif>`, `FrameHdr` 12B `<HHHBB I>`, `FrameStat` 12B `<IIHH>`, `PixelBlock` 4B `<HH>`.
 - `RenderCmd.reserved[0]` = scene preset (0=classic, 1=arena); `reserved[1]` = render scale tier (0=1:1, 1=1/2, 2=1/4). Host client flags: `--preset`, `--render-scale`.
 - Pixel format in `FrameHdr.format`: `0=RGB888` (3 B/px), `1=RGB565` (2 B/px, little-endian). Block payload length = `count * bpp`.
+
+## Cluster expansion (in progress) / 集群扩展（进行中）
+
+Target topology: **1× ESP32-S3 master** + **8× RP2350 (Pico2) workers**; current bench is 1 S3 + 2 Pico2. The master holds the true camera/scene, splits rows into strips, and reassembles returned pixel blocks; each worker caches the scene table + camera, traces its assigned strip, and sends back RGB565. The trace kernel is shared source (`firmware/common/rt_kernel.h`), so shading matches on both sides.
+
+- **Protocol**: reuses the same frame + CRC16 as the host link. Master→worker: `HELLO 0x10`, `SCENE 0x11`, `CAM 0x12`, `TASK 0x13`, `SYNC 0x14`; worker→master: `ACK 0x91`, `BLOCK 0x92`, `LOG 0x9F`. Wire layouts/sizes live in `rt_cluster_protocol.h`; offline check: `python host/cluster_selftest.py`.
+- **Links (1v2)**: two hardware UARTs, each with an independent byte-level parse state machine.
+  - link0 UART1: TX=GPIO17, RX=GPIO16 → worker 0
+  - link1 UART2: TX=GPIO4, RX=GPIO5 → worker 1
+  - Wiring: master TX→worker RX, master RX←worker TX, common GND (3.3V direct, shared ground).
+- **Worker firmware**: Pico SDK C on Cortex-M33 with hard-float ABI (`rp2350-arm-s`, `-O2 -ffast-math`); worker slot id is injected at compile time (`PICO_WORKER_ID`, builds `pico2_worker_w0` / `w1`). USB CDC is the independent log port; the inter-board protocol runs on bare `uart0` (GP0 TX / GP1 RX).
+- **Status**: S3 master + both worker firmwares compile; protocol self-test passes. Real board-to-board handshake / strip scheduling / block reassembly are not yet verified on hardware. Offline workers' strips fall back to dual-core self-render on the master, with timeout reclaim.
+- Future: shared-bus addressing or arbitration beyond the available hardware UARTs; RP2350 second core (Hazard3 RISC-V) reserved for parallel work.
 
 ## Build & run / 编译运行
 
