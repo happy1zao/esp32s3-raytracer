@@ -25,3 +25,6 @@ Thumbs.db
 
 # Private detailed dev log (local only)
 docs/workdoc.md
+
+# Deprecated MicroPython prototype stub (rejected route; worker is Pico SDK C)
+firmware/pico2_worker/
