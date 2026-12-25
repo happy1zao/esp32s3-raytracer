@@ -16,6 +16,7 @@
 #include "rt_protocol.h"
 #include "rt_renderer.h"
 #include "rt_display.h"
+#include "rt_cluster_master.h"
 
 /* FreeRTOS 双核分片：任务/信号量用于并行渲染调度 */
 #include <freertos/FreeRTOS.h>
@@ -72,6 +73,10 @@ static Renderer g_renderer;
 static volatile bool g_pending = false;
 static RenderCmd g_cmd;
 static uint32_t g_frame_seq = 0;
+
+/* ---- 集群 Master：UART1 对接 RP2350 worker（第一阶段链路/调度框架，单板渲染作兜底） ---- */
+static ClusterMaster g_cluster;
+static bool g_cluster_ready = false;
 
 /* 自主连续渲染：板端不等主机逐帧推送，本地动画时间自增，逐帧上屏。
  * 像素回传：串口 921600 发整帧 565 会 flush 阻塞数百毫秒并卡死上屏，
@@ -244,6 +249,17 @@ static void render_once(const RenderCmd *cmd) {
     g_diag_no_box    = (cmd->samples >> 3) & 1u;
     renderer_init(&g_renderer, rw, rh, anim_t, preset);
 
+    /* 集群：先广播 HELLO 探活并轮询收 ACK 上线，再同步场景表 / 相机 / 帧同步，
+     * 最后把行块切片分给在线 worker。worker 回传块由双核兜底渲染之上覆盖。 */
+    if (g_cluster_ready) {
+        cluster_send_hello(&g_cluster);
+        cluster_poll(&g_cluster, g_framebuf, g_renderer.width, g_renderer.height);
+        cluster_broadcast_scene(&g_cluster, &g_renderer.scene, g_frame_seq);
+        cluster_send_cam(&g_cluster, &g_renderer, anim_t, g_frame_seq);
+        cluster_send_sync(&g_cluster, anim_t, g_frame_seq);
+        cluster_assign_strips(&g_cluster, g_frame_seq, rw, rh);
+    }
+
     uint32_t t0 = micros();
 #if RT_DEBUG_RAYS
     g_dbg_shadow = 0;
@@ -277,6 +293,12 @@ static void render_once(const RenderCmd *cmd) {
     /* 等 core0 完成奇数行（信号量带超时兜底，避免挂死） */
     if (g_done_sem) {
         xSemaphoreTake(g_done_sem, pdMS_TO_TICKS(2000));
+    }
+
+    /* 轮询 UART1：把在线 worker 回传的像素块落位到帧缓冲；超时块由单板兜底渲染覆盖。 */
+    if (g_cluster_ready) {
+        cluster_poll(&g_cluster, g_framebuf, g_renderer.width, g_renderer.height);
+        cluster_reap_timeouts(&g_cluster);
     }
 
     uint32_t total_rays = g_renderer.rays;
@@ -336,6 +358,12 @@ void setup() {
     link_reset();
     delay(150);
 
+    /* 集群双链路：UART1(TX17/RX16)->worker0，UART2(TX4/RX5)->worker1；初始化后待握手 */
+    HardwareSerial *cluster_serials[CLUSTER_LINKS] = { &Serial1, &Serial2 };
+    cluster_init(&g_cluster, cluster_serials);
+    cluster_link_up(&g_cluster);
+    g_cluster_ready = true;
+
     /* 初始化 ST7789 240x240 屏 */
     disp_init();
 #if DISP_ENABLE_SELFTEST
@@ -354,6 +382,11 @@ void loop() {
     while (Serial.available() > 0) {
         uint8_t b = (uint8_t)Serial.read();
         link_feed(b);
+    }
+
+    /* 集群链路心跳/回传轮询（帧缓冲就绪后再落位，避免空指针） */
+    if (g_cluster_ready && g_framebuf) {
+        cluster_poll(&g_cluster, g_framebuf, g_renderer.width, g_renderer.height);
     }
 
     /* 自主连续渲染：未收到新命令也按本地动画时间逐帧上屏；
