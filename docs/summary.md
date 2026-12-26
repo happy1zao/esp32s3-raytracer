@@ -66,7 +66,8 @@ Target topology: **1× ESP32-S3 master** + **8× RP2350 (Pico2) workers**; curre
   - link1 UART2: TX=GPIO4, RX=GPIO5 → worker 1
   - Wiring: master TX→worker RX, master RX←worker TX, common GND (3.3V direct, shared ground).
 - **Worker firmware**: Pico SDK C on Cortex-M33 with hard-float ABI (`rp2350-arm-s`, `-O2 -ffast-math`); worker slot id is injected at compile time (`PICO_WORKER_ID`, builds `pico2_worker_w0` / `w1`). USB CDC is the independent log port; the inter-board protocol runs on bare `uart0` (GP0 TX / GP1 RX).
-- **Status**: S3 master + both worker firmwares compile; protocol self-test passes. Real board-to-board handshake / strip scheduling / block reassembly are not yet verified on hardware. Offline workers' strips fall back to dual-core self-render on the master, with timeout reclaim.
+- **Status**: S3 master + both worker firmwares compile and were flashed; protocol self-test passes. On-site check: S3 master renders autonomously (200×150 classic, render ≈47.6 ms/frame, ~8 fps end-to-end); one worker enumerates on USB CDC (COM8), the second Pico2 did not enumerate on USB at all (power/USB-contact or stall, not a firmware issue). Board-to-board HELLO/ACK handshake, strip scheduling and block reassembly are **not yet verified on hardware**; offline workers' strips fall back to dual-core self-render on the master, with timeout reclaim.
+- **现场状态**：S3 master 与两块 worker 固件均已编译并烧录；协议自测通过。现场复测 S3 自主渲染正常（200×150 classic，render ≈47.6ms/帧，端到端 ~8fps）；一块 worker 经 USB CDC 枚举（COM8），第二块 Pico2 在 USB 总线完全未枚举（供电/接触或启动卡死，非固件问题）。板间 HELLO/ACK 握手、切片调度、块拼帧**尚未在硬件上验证**；离线 worker 的行块由 master 双核兜底自渲染并超时回收。
 - Future: shared-bus addressing or arbitration beyond the available hardware UARTs; RP2350 second core (Hazard3 RISC-V) reserved for parallel work.
 
 ## Build & run / 编译运行
@@ -147,8 +148,8 @@ A 240×240 ST7789 SPI panel is driven directly from the S3 with a hand-written, 
 
 - **Dual-core affinity pitfall (fixed)**: the first worker was pinned to core1, but the Arduino `loopTask` already runs on core1 — both tasks time-shared one core while core0 sat idle, so parallelism never engaged (86 ms). Fix: worker pinned to core0, odd/even row split. Always check `CONFIG_ARDUINO_RUNNING_CORE` before pinning a second task; per-core timing diagnostics (main / wait / total) reveal whether cores truly ran in parallel.
 - **PSRAM not seen by firmware**: `esp_psram_get_size()` returns 0 despite an 8MB PSRAM being detected by esptool; current firmware falls back to internal DRAM (enough for 160×120). Larger frames need PSRAM enabled or dual-core splitting.
-- **RGB565 trade-off**: 5-bit R/B and 6-bit G introduce mild banding on gradients and may lose red detail in mirror highlights; dithering can be added on the host. On-chip render still dominates; the next speedup tier is fixed-point math.
-- **Frame buffer OOM (fixed)**: allocation order was SPIRAM→default with the fallback not taking effect; changed to internal DRAM first, PSRAM second, with OOM diagnostics carrying psram/free/need.
+- **RGB565 trade-off**: 5-bit R/B and 6-bit G introduce mild banding on gradients and may lose red detail in mirror highlights; dithering can be added on the host.
+- **Frame buffer OOM (fixed)**: allocation order was SPIRAM→default; the fallback not taking effect; changed to internal DRAM first, PSRAM second, with OOM diagnostics carrying psram/free/need.
 - **Client draw race (fixed)**: frame snapshot was taken before `asm` was reset by the next frame, but `draw_image` later read `asm.width/height`, giving a 0-dimension PPM and `TclError`. Fixed by snapshotting `w/h` alongside the image and reading those in `draw_image`.
 - **Build trap (root cause of the "stuck" PING)**: a failing compile still lets `upload` flash the previous successful bin; always grep the compile log for `error` and check bin timestamp before trusting firmware changes. The link buffer must not be `volatile` (C++ rejects `volatile T*` → `const T*` in CRC).
 - **Flash-layout trap**: never write `app.bin` to offset `0x0` with esptool directly — it overwrites bootloader/partition table, giving a `SHA-256 comparison failed` image and a watchdog reset loop (`rst:0x7`). Always use `build.ps1 -Upload` (arduino-cli upload), which flashes bootloader / partition table / app at their correct offsets.
@@ -168,4 +169,4 @@ A 240×240 ST7789 SPI panel is driven directly from the S3 with a hand-written, 
 
 ## Earlier selection context / 选型背景
 
-Compared RP2350 cluster, CH32V small-core cluster, and GW1N FPGA array. On raw FP32, 14× RP2350 outperform a single GW1N-9; with fixed-point/half precision, FPGA dataflow is more efficient. Current stage runs the demo on ESP32-S3's own compute first.
+Compared RP2350 cluster, CH32V small-core cluster, GW1N FPGA array. On raw FP32, 14× RP2350 outperform a single GW1N-9; with fixed-point/half precision, FPGA dataflow is more efficient. Current stage runs the demo on ESP32-S3's own compute first.
